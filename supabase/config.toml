@@ -1,0 +1,11 @@
+# Configuração do Supabase CLI para o projecto KAPITAL.
+# O project_id é definido pelo Supabase CLI no momento do link.
+
+[db]
+major_version = 15
+
+[functions.create-deposit]
+verify_jwt = true
+
+[functions.admin-reset-password]
+verify_jwt = true
