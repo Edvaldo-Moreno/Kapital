@@ -137,25 +137,30 @@ class SupabaseApi implements ApiService {
     getSession: async (): Promise<AuthUser | null> => {
       const { data } = await supabase.auth.getSession();
       if (!data.session?.user) return null;
+      const id = data.session.user.id;
       try {
-        return await loadProfile(data.session.user.id);
+        return await loadProfile(id);
       } catch {
-        await supabase.auth.signOut();
-        return null;
+        // Tenta outra vez sem terminar a sessão (ex.: internet lenta).
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return await loadProfile(id);
       }
     },
 
     onChange: (listener: (user: AuthUser | null) => void | Promise<void>): (() => void) => {
-      const { data } = supabase.auth.onAuthStateChange(async (_event, session) => {
-        if (!session?.user) {
-          await listener(null);
+      const { data } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT') {
+          void listener(null);
           return;
         }
-        try {
-          await listener(await loadProfile(session.user.id));
-        } catch {
-          await listener(null);
-        }
+        if (!session?.user) return;
+        const id = session.user.id;
+        // Fora do callback, para não bloquear o cliente do Supabase.
+        setTimeout(() => {
+          loadProfile(id)
+            .then(listener)
+            .catch((error) => console.warn('Falha ao ler o perfil', error));
+        }, 0);
       });
       return () => data.subscription.unsubscribe();
     },
@@ -376,7 +381,7 @@ class SupabaseApi implements ApiService {
       return paginate((data ?? []).map((r) => this.mapWithdrawal(r)), count ?? 0, p);
     },
     create: async (input: CreateWithdrawalInput): Promise<Withdrawal> => {
-      const { error } = await supabase.rpc('request_withdrawal', {
+      const { data: newId, error } = await supabase.rpc('request_withdrawal', {
         p_amount: input.amount,
         p_method: input.method,
         p_destination: input.destination,
@@ -386,8 +391,7 @@ class SupabaseApi implements ApiService {
       const { data } = await supabase
         .from('withdrawals')
         .select('*')
-        .order('created_at', { ascending: false })
-        .limit(1)
+        .eq('id', newId)
         .maybeSingle();
       if (!data) throw new Error('Levantamento registado, mas não foi possível carregar os detalhes.');
       return this.mapWithdrawal(data);
@@ -771,7 +775,11 @@ class SupabaseApi implements ApiService {
         .order('created_at', { ascending: false })
         .range(from, from + 29);
       if (error) throw mapError(error);
-      return paginate((data ?? []).map((l) => this.mapLog(l)), count ?? 0, p);
+      return {
+        ...paginate((data ?? []).map((l) => this.mapLog(l)), count ?? 0, p),
+        pageSize: 30,
+        totalPages: Math.max(1, Math.ceil((count ?? 0) / 30)),
+      };
     },
 
     receiptUrl: async (depositId: string): Promise<string | null> => {
