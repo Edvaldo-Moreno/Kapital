@@ -18,13 +18,15 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
-  const api = getApi();
-
+  // Corre uma única vez, quando a aplicação abre.
   useEffect(() => {
     let active = true;
+    let unsubscribe: (() => void) | undefined;
     void (async () => {
       try {
-        const service = await api;
+        const service = await getApi();
+        if (!active) return;
+        unsubscribe = service.auth.onChange((next) => setUser(next));
         const current = await service.auth.getSession();
         if (active) setUser(current);
       } catch {
@@ -33,54 +35,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (active) setLoading(false);
       }
     })();
-    void (async () => {
-      const service = await api;
-      service.auth.onChange((next) => setUser(next));
-    })();
     return () => {
       active = false;
+      unsubscribe?.();
     };
-  }, [api]);
+  }, []);
 
   const signIn = useCallback(
     async (phone: string, password: string, remember: boolean) => {
-      const service = await api;
+      const service = await getApi();
       const next = await service.auth.signIn(phone, password, remember);
       setUser(next);
       return next;
     },
-    [api],
+    [],
   );
 
   const signUp = useCallback(
     async (input: SignUpInput) => {
-      const service = await api;
+      const service = await getApi();
       const next = await service.auth.signUp(input);
       setUser(next);
       return next;
     },
-    [api],
+    [],
   );
 
   const signOut = useCallback(async () => {
-    const service = await api;
+    const service = await getApi();
     await service.auth.signOut();
     setUser(null);
-  }, [api]);
+  }, []);
 
   const updatePassword = useCallback(
     async (current: string, next: string) => {
-      const service = await api;
+      const service = await getApi();
       await service.auth.updatePassword(current, next);
     },
-    [api],
+    [],
   );
 
   const refresh = useCallback(async () => {
-    const service = await api;
+    const service = await getApi();
     const next = await service.auth.getSession();
     setUser(next);
-  }, [api]);
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
