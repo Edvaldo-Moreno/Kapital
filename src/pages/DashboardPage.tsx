@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getApi } from '../services/api';
 import type { DashboardData } from '../lib/types';
+import { copyText } from '../lib/clipboard';
 import { formatKz, formatKzCompact, formatPhone, initials } from '../lib/format';
 import StatCard from '../components/ui/StatCard';
 import Button from '../components/ui/Button';
@@ -66,12 +67,12 @@ export default function DashboardPage() {
 
   const copyCode = async () => {
     if (!data) return;
-    try {
-      await navigator.clipboard.writeText(data.user.referralCode);
+    const ok = await copyText(data.user.referralCode);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
       toast.success('Código de referência copiado.');
-    } catch {
+    } else {
       toast.error('Não foi possível copiar o código.');
     }
   };

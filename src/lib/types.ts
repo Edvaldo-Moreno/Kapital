@@ -85,6 +85,8 @@ export interface Withdrawal {
   userPhone?: string | null;
 }
 
+export type PlanCategory = 'short_term' | 'long_term';
+
 export interface InvestmentPlan {
   id: string;
   name: string;
@@ -97,6 +99,15 @@ export interface InvestmentPlan {
   status: PlanStatus;
   createdAt: string;
   updatedAt: string;
+  category?: PlanCategory;
+  totalPayoutAmount?: number | null;
+}
+
+export interface UserVipStatus {
+  userId: string;
+  currentVipLevel: number;
+  longTermInvestmentsCount: number;
+  shortTermUnlocked: boolean;
 }
 
 export interface Investment {

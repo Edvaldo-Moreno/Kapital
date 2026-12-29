@@ -22,6 +22,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getApi } from '../services/api';
 import type { ProfileData } from '../lib/types';
+import { copyText } from '../lib/clipboard';
 import { formatDate, formatDateTime, formatKz, formatPhone, initials } from '../lib/format';
 import { validateFullName, validatePassword, validatePasswordsMatch } from '../lib/validation';
 
@@ -65,12 +66,12 @@ export default function ProfilePage() {
 
   const copyId = async () => {
     if (!profile) return;
-    try {
-      await navigator.clipboard.writeText(profile.user.id);
+    const ok = await copyText(profile.user.id);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
       toast.success('Identificador copiado.');
-    } catch {
+    } else {
       toast.error('Não foi possível copiar.');
     }
   };

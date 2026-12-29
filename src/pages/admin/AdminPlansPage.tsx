@@ -11,27 +11,25 @@ import EmptyState from '../../components/ui/EmptyState';
 import { PageLoader } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
 import { getApi } from '../../services/api';
-import type { InvestmentPlan, PlanStatus } from '../../lib/types';
-import { formatKz, pct } from '../../lib/format';
+import type { InvestmentPlan, PlanCategory, PlanStatus } from '../../lib/types';
+import { formatKz } from '../../lib/format';
 
 interface PlanForm {
   name: string;
+  category: PlanCategory;
   entryAmount: string;
   durationDays: string;
-  expectedReturnPct: string;
-  startDate: string;
-  endDate: string;
+  totalPayoutAmount: string;
   terms: string;
   status: PlanStatus;
 }
 
 const emptyForm: PlanForm = {
   name: '',
+  category: 'long_term',
   entryAmount: '',
-  durationDays: '',
-  expectedReturnPct: '',
-  startDate: '',
-  endDate: '',
+  durationDays: '31',
+  totalPayoutAmount: '',
   terms: '',
   status: 'draft',
 };
@@ -73,15 +71,22 @@ export default function AdminPlansPage() {
   };
 
   const openEdit = (plan: InvestmentPlan) => {
+    const category: PlanCategory = plan.category ?? 'long_term';
     setEditing(plan);
     setForm({
       name: plan.name,
+      category,
       entryAmount: String(plan.entryAmount),
-      durationDays: plan.durationDays ? String(plan.durationDays) : '',
-      expectedReturnPct:
-        plan.expectedReturnPct !== null ? String(plan.expectedReturnPct) : '',
-      startDate: plan.startDate ?? '',
-      endDate: plan.endDate ?? '',
+      durationDays:
+        category === 'long_term'
+          ? '31'
+          : plan.durationDays === 3 || plan.durationDays === 7
+            ? String(plan.durationDays)
+            : '3',
+      totalPayoutAmount:
+        plan.totalPayoutAmount !== null && plan.totalPayoutAmount !== undefined
+          ? String(plan.totalPayoutAmount)
+          : '',
       terms: plan.terms,
       status: plan.status,
     });
@@ -89,26 +94,38 @@ export default function AdminPlansPage() {
     setModalOpen(true);
   };
 
+  const handleCategoryChange = (category: PlanCategory) => {
+    setForm((f) => ({
+      ...f,
+      category,
+      durationDays: category === 'long_term' ? '31' : f.durationDays === '7' ? '7' : '3',
+    }));
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setErrors({});
     const nextErrors: Record<string, string> = {};
-    if (!form.name.trim() || form.name.trim().length < 2) nextErrors.name = 'Informe o nome do plano.';
+    if (!form.name.trim() || form.name.trim().length < 2) {
+      nextErrors.name = 'Informe o nome do plano.';
+    }
     const entry = Number(form.entryAmount);
-    if (!Number.isInteger(entry) || entry <= 0) nextErrors.entryAmount = 'Valor de entrada inválido.';
-    if (form.durationDays && (!Number.isInteger(Number(form.durationDays)) || Number(form.durationDays) <= 0)) {
-      nextErrors.durationDays = 'Duração inválida.';
+    if (!Number.isInteger(entry) || entry <= 0) {
+      nextErrors.entryAmount = 'Valor de entrada inválido.';
     }
-    if (form.expectedReturnPct && (!Number.isFinite(Number(form.expectedReturnPct)) || Number(form.expectedReturnPct) < 0)) {
-      nextErrors.expectedReturnPct = 'Taxa inválida.';
+    const duration = form.category === 'long_term' ? 31 : Number(form.durationDays);
+    if (form.category === 'short_term' && duration !== 3 && duration !== 7) {
+      nextErrors.durationDays = 'Planos de curto prazo devem ter 3 ou 7 dias.';
     }
-    if (form.startDate && form.endDate && form.endDate < form.startDate) {
-      nextErrors.endDate = 'A data de término não pode ser anterior ao início.';
+    const payout = form.totalPayoutAmount ? Number(form.totalPayoutAmount) : null;
+    if (payout !== null && (!Number.isInteger(payout) || payout < entry)) {
+      nextErrors.totalPayoutAmount = 'O retorno total deve ser maior ou igual ao valor de entrada.';
     }
     if (form.status === 'active') {
-      if (!form.durationDays) nextErrors.durationDays = 'Defina a duração para activar.';
       if (!form.terms.trim()) nextErrors.terms = 'Defina as condições para activar.';
-      if (!form.startDate || !form.endDate) nextErrors.endDate = 'Defina as datas para activar.';
+      if (payout === null || payout <= 0) {
+        nextErrors.totalPayoutAmount = 'Defina o valor total de retorno para activar.';
+      }
     }
     if (Object.keys(nextErrors).length) {
       setErrors(nextErrors);
@@ -120,11 +137,13 @@ export default function AdminPlansPage() {
       const api = await getApi();
       const payload = {
         name: form.name.trim(),
+        category: form.category,
         entryAmount: entry,
-        durationDays: form.durationDays ? Number(form.durationDays) : null,
-        expectedReturnPct: form.expectedReturnPct ? Number(form.expectedReturnPct) : null,
-        startDate: form.startDate || null,
-        endDate: form.endDate || null,
+        durationDays: duration,
+        totalPayoutAmount: payout,
+        expectedReturnPct: null,
+        startDate: null,
+        endDate: null,
         terms: form.terms.trim(),
         status: form.status,
       };
@@ -161,6 +180,10 @@ export default function AdminPlansPage() {
     }
   };
 
+  const previewEntry = Number(form.entryAmount) || 0;
+  const previewPayout = Number(form.totalPayoutAmount) || 0;
+  const previewProfit = previewPayout > 0 && previewEntry > 0 ? previewPayout - previewEntry : null;
+
   if (loading) return <PageLoader label="A carregar planos…" />;
 
   return (
@@ -168,7 +191,7 @@ export default function AdminPlansPage() {
       <PageHeader
         eyebrow="Gestão"
         title="Planos de investimento"
-        description="Configure valores, prazos e condições. Planos só podem ser activados quando completos."
+        description="Configure planos de longo prazo (31 dias) e curto prazo (3 ou 7 dias) com retorno total fixo. As datas são calculadas dinamicamente ao investir."
         action={
           <Button onClick={openNew} icon={<Plus className="h-4 w-4" />}>
             Novo plano
@@ -178,67 +201,104 @@ export default function AdminPlansPage() {
 
       {plans.length === 0 ? (
         <div className="card">
-          <EmptyState icon={Layers} title="Sem planos configurados" description="Crie o primeiro plano de investimento." action={<Button onClick={openNew}>Criar plano</Button>} />
+          <EmptyState
+            icon={Layers}
+            title="Sem planos configurados"
+            description="Crie o primeiro plano de investimento."
+            action={<Button onClick={openNew}>Criar plano</Button>}
+          />
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {plans.map((plan) => (
-            <div key={plan.id} className={`card flex flex-col p-5 ${plan.status === 'active' ? 'border-violet-500/25' : ''}`}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-semibold text-white">{plan.name}</h3>
-                  <p className="mt-1 text-xl font-semibold text-white">{formatKz(plan.entryAmount)}</p>
+          {plans.map((plan) => {
+            const categoryLabel =
+              plan.category === 'short_term' ? 'Curto Prazo' : 'Longo Prazo';
+            const hasPayout =
+              plan.totalPayoutAmount !== null && plan.totalPayoutAmount !== undefined;
+            const profit = hasPayout
+              ? (plan.totalPayoutAmount as number) - plan.entryAmount
+              : null;
+
+            return (
+              <div
+                key={plan.id}
+                className={`card flex flex-col p-5 ${plan.status === 'active' ? 'border-violet-500/25' : ''}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="mb-1 inline-block rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-slate-300">
+                      {categoryLabel}
+                    </span>
+                    <h3 className="text-base font-semibold text-white">{plan.name}</h3>
+                    <p className="mt-1 text-xl font-semibold text-white">
+                      {formatKz(plan.entryAmount)}
+                    </p>
+                  </div>
+                  <StatusBadge status={plan.status} />
                 </div>
-                <StatusBadge status={plan.status} />
-              </div>
-              <dl className="mt-4 space-y-2 text-xs">
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Duração</dt>
-                  <dd className="text-slate-200">{plan.durationDays ? `${plan.durationDays} dias` : 'Não definida'}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Rendimento</dt>
-                  <dd className="text-slate-200">{plan.expectedReturnPct !== null ? pct(plan.expectedReturnPct) : 'Não definido'}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Início</dt>
-                  <dd className="text-slate-200">{plan.startDate ?? '—'}</dd>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Fim</dt>
-                  <dd className="text-slate-200">{plan.endDate ?? '—'}</dd>
-                </div>
-              </dl>
-              <p className="mt-3 line-clamp-3 flex-1 text-xs leading-relaxed text-slate-500">{plan.terms || 'Sem condições definidas.'}</p>
-              <div className="mt-4 flex gap-2 border-t border-white/[0.05] pt-4">
-                <Button variant="secondary" size="sm" fullWidth onClick={() => openEdit(plan)} icon={<Pencil className="h-3.5 w-3.5" />}>
-                  Editar
-                </Button>
-                <Button
-                  variant={plan.status === 'active' ? 'ghost' : 'primary'}
-                  size="sm"
-                  onClick={() => setStatusTarget(plan)}
-                  icon={<Power className="h-3.5 w-3.5" />}
-                >
-                  {plan.status === 'active' ? 'Desactivar' : 'Activar'}
-                </Button>
-              </div>
-              {plan.status !== 'active' && (
-                <p className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-600">
-                  <CalendarDays className="h-3 w-3" />
-                  Requer duração, condições e datas para activação.
+                <dl className="mt-4 space-y-2 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500">Duração</dt>
+                    <dd className="text-slate-200">
+                      {plan.durationDays ? `${plan.durationDays} dias` : 'Não definida'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500">Retorno total fixo</dt>
+                    <dd className="font-medium text-emerald-300">
+                      {hasPayout ? formatKz(plan.totalPayoutAmount as number) : 'Não definido'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500">Lucro automático</dt>
+                    <dd className="font-medium text-emerald-400">
+                      {profit !== null && profit >= 0 ? `+${formatKz(profit)}` : '—'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500">Datas</dt>
+                    <dd className="text-slate-400">Dinâmicas ao investir</dd>
+                  </div>
+                </dl>
+                <p className="mt-3 line-clamp-3 flex-1 text-xs leading-relaxed text-slate-500">
+                  {plan.terms || 'Sem condições definidas.'}
                 </p>
-              )}
-            </div>
-          ))}
+                <div className="mt-4 flex gap-2 border-t border-white/[0.05] pt-4">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    fullWidth
+                    onClick={() => openEdit(plan)}
+                    icon={<Pencil className="h-3.5 w-3.5" />}
+                  >
+                    Editar
+                  </Button>
+                  <Button
+                    variant={plan.status === 'active' ? 'ghost' : 'primary'}
+                    size="sm"
+                    onClick={() => setStatusTarget(plan)}
+                    icon={<Power className="h-3.5 w-3.5" />}
+                  >
+                    {plan.status === 'active' ? 'Desactivar' : 'Activar'}
+                  </Button>
+                </div>
+                {plan.status !== 'active' && (
+                  <p className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-600">
+                    <CalendarDays className="h-3 w-3" />
+                    Requer retorno total e condições para activação.
+                  </p>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
       <div className="mt-8 flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 text-xs leading-relaxed text-slate-500">
         <TrendingUp className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
         <p>
-          Os campos de rendimento são opcionais. A KAPITAL não apresenta rendimentos como garantidos.
-          Configure apenas taxas devidamente autorizadas e documentadas.
+          O lucro de cada investimento é calculado automaticamente como{' '}
+          <strong>Retorno Total − Valor de Entrada</strong> no momento em que o administrador conclui a participação.
         </p>
       </div>
 
@@ -248,7 +308,7 @@ export default function AdminPlansPage() {
           if (!saving) setModalOpen(false);
         }}
         title={editing ? 'Editar plano' : 'Novo plano de investimento'}
-        description="Os campos de duração, condições e datas são obrigatórios para activar o plano."
+        description="Defina a categoria, o valor de entrada e o retorno total fixo. As datas começam automaticamente quando o utilizador investe."
         size="lg"
         footer={
           <div className="flex justify-end gap-3">
@@ -268,58 +328,85 @@ export default function AdminPlansPage() {
               value={form.name}
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
               error={errors.name}
-              placeholder="Ex.: Plano 1"
+              placeholder="Ex.: Plano VIP 1"
               autoFocus
             />
           </div>
+
+          <Select
+            label="Categoria"
+            value={form.category}
+            onChange={(e) => handleCategoryChange(e.target.value as PlanCategory)}
+          >
+            <option value="long_term">Longo Prazo (31 dias)</option>
+            <option value="short_term">Curto Prazo (3 ou 7 dias)</option>
+          </Select>
+
+          {form.category === 'long_term' ? (
+            <Input
+              label="Duração (dias)"
+              value="31"
+              disabled
+              hint="Fixa em 31 dias para planos de longo prazo."
+            />
+          ) : (
+            <Select
+              label="Duração (dias)"
+              value={form.durationDays}
+              onChange={(e) => setForm((f) => ({ ...f, durationDays: e.target.value }))}
+              error={errors.durationDays}
+            >
+              <option value="3">3 dias</option>
+              <option value="7">7 dias</option>
+            </Select>
+          )}
+
           <Input
             label="Valor de entrada (Kz)"
             inputMode="numeric"
             value={form.entryAmount}
-            onChange={(e) => setForm((f) => ({ ...f, entryAmount: e.target.value.replace(/[^\d]/g, '') }))}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, entryAmount: e.target.value.replace(/[^\d]/g, '') }))
+            }
             error={errors.entryAmount}
             placeholder="5000"
           />
+
           <Input
-            label="Duração (dias)"
+            label="Retorno total a receber (Kz)"
             inputMode="numeric"
-            value={form.durationDays}
-            onChange={(e) => setForm((f) => ({ ...f, durationDays: e.target.value.replace(/[^\d]/g, '') }))}
-            error={errors.durationDays}
-            placeholder="30"
+            value={form.totalPayoutAmount}
+            onChange={(e) =>
+              setForm((f) => ({
+                ...f,
+                totalPayoutAmount: e.target.value.replace(/[^\d]/g, ''),
+              }))
+            }
+            error={errors.totalPayoutAmount}
+            placeholder="7500"
+            hint={
+              previewProfit !== null && previewProfit >= 0
+                ? `Lucro automático: +${formatKz(previewProfit)}`
+                : 'Valor total (capital + lucro) pago no final.'
+            }
           />
-          <Input
-            label="Rendimento previsto (% — opcional)"
-            inputMode="decimal"
-            value={form.expectedReturnPct}
-            onChange={(e) => setForm((f) => ({ ...f, expectedReturnPct: e.target.value.replace(/[^0-9.,]/g, '') }))}
-            error={errors.expectedReturnPct}
-            hint="Apenas quando devidamente definido. Não é garantido."
-          />
-          <Select
-            label="Estado"
-            value={form.status}
-            onChange={(e) => setForm((f) => ({ ...f, status: e.target.value as PlanStatus }))}
-          >
-            <option value="draft">Rascunho</option>
-            <option value="active">Activo</option>
-            <option value="inactive">Inactivo</option>
-          </Select>
-          <Input
-            label="Data de início"
-            type="date"
-            value={form.startDate}
-            onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))}
-          />
-          <Input
-            label="Data de término"
-            type="date"
-            value={form.endDate}
-            onChange={(e) => setForm((f) => ({ ...f, endDate: e.target.value }))}
-            error={errors.endDate}
-          />
+
           <div className="sm:col-span-2">
-            <label className="label" htmlFor="planTerms">Condições</label>
+            <Select
+              label="Estado"
+              value={form.status}
+              onChange={(e) => setForm((f) => ({ ...f, status: e.target.value as PlanStatus }))}
+            >
+              <option value="draft">Rascunho</option>
+              <option value="active">Activo</option>
+              <option value="inactive">Inactivo</option>
+            </Select>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="planTerms">
+              Condições
+            </label>
             <textarea
               id="planTerms"
               rows={4}

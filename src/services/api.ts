@@ -23,6 +23,7 @@ import type {
   SignUpInput,
   TeamData,
   Transaction,
+  UserVipStatus,
   Withdrawal,
 } from '../lib/types';
 
@@ -39,7 +40,7 @@ export interface AdminApi {
   rejectWithdrawal(id: string, reason: string): Promise<void>;
   markWithdrawalPaid(id: string): Promise<void>;
   investments(): Promise<Investment[]>;
-  completeInvestment(id: string, earnings: number): Promise<void>;
+  completeInvestment(id: string, earnings?: number): Promise<void>;
   plans(): Promise<InvestmentPlan[]>;
   createPlan(
     plan: Omit<InvestmentPlan, 'id' | 'createdAt' | 'updatedAt' | 'status'> & {
@@ -84,6 +85,8 @@ export interface ApiService {
     invest(planId: string): Promise<Investment>;
     investments(): Promise<Investment[]>;
   };
+  vipStatus?(): Promise<UserVipStatus | null>;
+  availablePlans?(): Promise<InvestmentPlan[]>;
   transactions(
     page: number,
     filter?: { type?: string; direction?: string },

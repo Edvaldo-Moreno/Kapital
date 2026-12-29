@@ -20,6 +20,7 @@ import { PageLoader } from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
 import { getApi } from '../../services/api';
 import type { AdminUserRow, Paginated } from '../../lib/types';
+import { copyText } from '../../lib/clipboard';
 import { formatDate, formatKz, formatPhone, initials } from '../../lib/format';
 import { validatePassword } from '../../lib/validation';
 
@@ -102,10 +103,10 @@ export default function AdminUsersPage() {
   };
 
   const copy = async (value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyText(value);
+    if (ok) {
       toast.success(`${label} copiado.`);
-    } catch {
+    } else {
       toast.error('Não foi possível copiar.');
     }
   };

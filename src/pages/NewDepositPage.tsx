@@ -17,6 +17,7 @@ import { Select } from '../components/ui/Select';
 import { useToast } from '../context/ToastContext';
 import { getApi } from '../services/api';
 import type { PaymentMethod, PlatformSettings } from '../lib/types';
+import { copyText } from '../lib/clipboard';
 import { formatKz, uid } from '../lib/format';
 import { validateAmount } from '../lib/validation';
 
@@ -85,12 +86,12 @@ export default function NewDepositPage() {
 
   const copyNumber = async () => {
     if (!selected?.number) return;
-    try {
-      await navigator.clipboard.writeText(selected.number);
+    const ok = await copyText(selected.number);
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
       toast.success('Número copiado.');
-    } catch {
+    } else {
       toast.error('Não foi possível copiar.');
     }
   };

@@ -22,6 +22,7 @@ import AdminUsersPage from './pages/admin/AdminUsersPage';
 import AdminDepositsPage from './pages/admin/AdminDepositsPage';
 import AdminWithdrawalsPage from './pages/admin/AdminWithdrawalsPage';
 import AdminPlansPage from './pages/admin/AdminPlansPage';
+import AdminInvestmentsPage from './pages/admin/AdminInvestmentsPage';
 import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 import NotFoundPage from './pages/NotFoundPage';
 
@@ -144,6 +145,14 @@ export default function App() {
                 element={
                   <AdminShell>
                     <AdminPlansPage />
+                  </AdminShell>
+                }
+              />
+              <Route
+                path="/admin/investimentos"
+                element={
+                  <AdminShell>
+                    <AdminInvestmentsPage />
                   </AdminShell>
                 }
               />

@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Briefcase,
   LayoutDashboard,
   LogOut,
   Settings,
@@ -23,6 +24,7 @@ const adminNav = [
   { to: '/admin/depositos', label: 'Depósitos', icon: ArrowDownCircle },
   { to: '/admin/levantamentos', label: 'Levantamentos', icon: ArrowUpCircle },
   { to: '/admin/planos', label: 'Planos', icon: TrendingUp },
+  { to: '/admin/investimentos', label: 'Investimentos', icon: Briefcase },
   { to: '/admin/configuracoes', label: 'Configurações', icon: Settings },
 ];
 

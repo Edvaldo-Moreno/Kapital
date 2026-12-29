@@ -249,10 +249,10 @@ class DemoApi implements ApiService {
       if (admin.role !== 'admin') throw new Error('Sem permissão administrativa.');
       return demoStore.adminListInvestments();
     },
-    completeInvestment: async (id: string, earnings: number): Promise<void> => {
+    completeInvestment: async (id: string, earnings?: number): Promise<void> => {
       const admin = await this.requireUser();
       if (admin.role !== 'admin') throw new Error('Sem permissão administrativa.');
-      await demoStore.completeInvestment(id, admin.id, earnings);
+      await demoStore.completeInvestment(id, admin.id, earnings ?? 0);
     },
     plans: async (): Promise<InvestmentPlan[]> => {
       const admin = await this.requireUser();

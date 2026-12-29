@@ -118,12 +118,30 @@ create table if not exists public.investment_plans (
   duration_days integer check (duration_days is null or duration_days > 0),
   terms text not null default '',
   expected_return_pct numeric(6,2) check (expected_return_pct is null or expected_return_pct between 0 and 1000),
+  category text not null default 'long_term' check (category in ('short_term', 'long_term')),
+  total_payout_amount bigint check (total_payout_amount is null or total_payout_amount >= entry_amount),
   start_date date,
   end_date date,
   status public.plan_status not null default 'draft',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (end_date is null or start_date is null or end_date >= start_date)
+);
+
+-- Migração idempotente para bases existentes (VIP v2)
+alter table public.investment_plans
+  add column if not exists category text not null default 'long_term'
+    check (category in ('short_term', 'long_term'));
+
+alter table public.investment_plans
+  add column if not exists total_payout_amount bigint;
+
+create table if not exists public.user_vip_status (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  current_vip_level integer not null default 0 check (current_vip_level between 0 and 10),
+  long_term_investments_count integer not null default 0 check (long_term_investments_count >= 0),
+  short_term_unlocked boolean not null default false,
+  updated_at timestamptz not null default now()
 );
 
 create table if not exists public.investments (
@@ -295,23 +313,89 @@ create trigger settings_updated_at
   for each row execute function public.set_updated_at();
 
 -- ------------------------------------------------------------
+-- Sistema VIP v2: funções de nível e desbloqueio
+-- ------------------------------------------------------------
+create or replace function public.calculate_user_vip_level(p_user_id uuid)
+returns integer language sql stable security definer set search_path = public as $$
+  select least(10, count(*)::integer)
+  from public.investments i
+  join public.investment_plans p on p.id = i.plan_id
+  where i.user_id = p_user_id
+    and i.status = 'completed'
+    and coalesce(p.category, 'long_term') = 'long_term';
+$$;
+
+create or replace function public.can_access_short_term(p_user_id uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1
+    from public.investments i
+    join public.investment_plans p on p.id = i.plan_id
+    where i.user_id = p_user_id
+      and i.status = 'active'
+      and coalesce(p.category, 'long_term') = 'long_term'
+  );
+$$;
+
+create or replace function public.refresh_user_vip_status(p_user_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_completed_count integer;
+  v_vip_level integer;
+  v_short_term_unlocked boolean;
+begin
+  select count(*)::integer into v_completed_count
+  from public.investments i
+  join public.investment_plans p on p.id = i.plan_id
+  where i.user_id = p_user_id
+    and i.status = 'completed'
+    and coalesce(p.category, 'long_term') = 'long_term';
+
+  v_vip_level := least(10, coalesce(v_completed_count, 0));
+  v_short_term_unlocked := public.can_access_short_term(p_user_id);
+
+  insert into public.user_vip_status (
+    user_id, current_vip_level, long_term_investments_count, short_term_unlocked, updated_at
+  )
+  values (p_user_id, v_vip_level, coalesce(v_completed_count, 0), v_short_term_unlocked, now())
+  on conflict (user_id) do update set
+    current_vip_level = excluded.current_vip_level,
+    long_term_investments_count = excluded.long_term_investments_count,
+    short_term_unlocked = excluded.short_term_unlocked,
+    updated_at = now();
+end;
+$$;
+
+-- ------------------------------------------------------------
 -- Validação de planos (não permitir activação incompleta)
 -- ------------------------------------------------------------
 create or replace function public.validate_plan_activation()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  if new.category = 'long_term' then
+    new.duration_days := 31;
+  elsif new.category = 'short_term' then
+    if new.duration_days is not null and new.duration_days not in (3, 7) then
+      raise exception 'Planos de curto prazo devem ter duração de 3 ou 7 dias.';
+    end if;
+  end if;
+
+  if new.total_payout_amount is not null and new.total_payout_amount < new.entry_amount then
+    raise exception 'O valor total de retorno não pode ser inferior ao valor de entrada.';
+  end if;
+
   if new.status = 'active' then
     if new.duration_days is null or new.duration_days <= 0 then
       raise exception 'Defina a duração do plano antes de o activar.';
     end if;
+    if new.category = 'short_term' and new.duration_days not in (3, 7) then
+      raise exception 'Planos de curto prazo devem ter duração de 3 ou 7 dias.';
+    end if;
+    if new.total_payout_amount is null or new.total_payout_amount < new.entry_amount then
+      raise exception 'Defina o valor total de retorno (total_payout_amount) antes de activar o plano.';
+    end if;
     if char_length(trim(coalesce(new.terms, ''))) = 0 then
       raise exception 'Defina as condições do plano antes de o activar.';
-    end if;
-    if new.start_date is null or new.end_date is null then
-      raise exception 'Defina as datas de início e fim antes de activar o plano.';
-    end if;
-    if new.end_date < new.start_date then
-      raise exception 'A data de término não pode ser anterior à data de início.';
     end if;
   end if;
   return new;
@@ -331,6 +415,9 @@ declare
   v_phone text;
   v_referrer uuid;
   v_code text;
+  v_bonus_cfg jsonb;
+  v_bonus_amount bigint := 0;
+  v_ref_wallet public.wallets;
 begin
   v_code := nullif(trim(coalesce(new.raw_user_meta_data->>'referral_code', '')), '');
   v_phone := coalesce(
@@ -353,9 +440,45 @@ begin
     v_referrer
   );
 
+  insert into public.user_vip_status (user_id, current_vip_level, long_term_investments_count, short_term_unlocked)
+  values (new.id, 0, 0, false)
+  on conflict (user_id) do nothing;
+
+  -- Bónus de convite no registo
+  if v_referrer is not null then
+    select value into v_bonus_cfg
+    from public.platform_settings
+    where key = 'referral_bonus';
+
+    if v_bonus_cfg is not null and coalesce(v_bonus_cfg->>'trigger', '') = 'registration' then
+      v_bonus_amount := coalesce((v_bonus_cfg->>'amount')::bigint, 0);
+    end if;
+
+    if v_bonus_amount > 0 then
+      perform pg_advisory_xact_lock(hashtext('wallet:' || v_referrer::text));
+      select * into v_ref_wallet from public.wallets where user_id = v_referrer for update;
+      if found then
+        update public.wallets
+        set available_balance = available_balance + v_bonus_amount,
+            total_earned = total_earned + v_bonus_amount
+        where user_id = v_referrer;
+
+        insert into public.transactions (
+          user_id, type, amount, direction, balance_after, description, reference_id
+        )
+        values (
+          v_referrer, 'adjustment', v_bonus_amount, 'credit',
+          v_ref_wallet.available_balance + v_bonus_amount,
+          'Bónus de convite — novo registo', new.id
+        );
+      end if;
+    end if;
+  end if;
+
   insert into public.activity_logs (actor_id, actor_name, action, entity_type, entity_id, details)
   values (new.id, coalesce(new.raw_user_meta_data->>'full_name', 'Utilizador KAPITAL'),
-          'USER_REGISTERED', 'user', new.id::text, jsonb_build_object('method', 'supabase_auth'));
+          'USER_REGISTERED', 'user', new.id::text,
+          jsonb_build_object('method', 'supabase_auth', 'referred_by', v_referrer));
 
   return new;
 end;
@@ -380,6 +503,11 @@ alter table public.admin_users enable row level security;
 alter table public.activity_logs enable row level security;
 alter table public.payment_methods enable row level security;
 alter table public.platform_settings enable row level security;
+alter table public.user_vip_status enable row level security;
+
+create policy "user_vip_status_select_own_or_admin" on public.user_vip_status
+  for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
 
 -- profiles
 create policy "profiles_select_own_or_admin" on public.profiles
@@ -715,11 +843,11 @@ begin
   select * into v_plan from public.investment_plans where id = p_plan_id for share;
   if not found then raise exception 'Plano não encontrado.'; end if;
   if v_plan.status <> 'active' then raise exception 'Plano indisponível.'; end if;
-  if v_plan.start_date is not null and current_date < v_plan.start_date then
-    raise exception 'O plano ainda não iniciou.';
-  end if;
-  if v_plan.end_date is not null and current_date > v_plan.end_date then
-    raise exception 'O plano já terminou.';
+
+  -- Curto prazo exige pelo menos 1 investimento de longo prazo activo
+  if coalesce(v_plan.category, 'long_term') = 'short_term'
+     and not public.can_access_short_term(v_user_id) then
+    raise exception 'Planos de curto prazo requerem pelo menos 1 investimento de longo prazo activo.';
   end if;
 
   if exists (
@@ -741,6 +869,7 @@ begin
       invested_balance = invested_balance + v_plan.entry_amount
   where user_id = v_user_id;
 
+  -- Datas dinâmicas calculadas no momento do investimento
   v_end := case when v_plan.duration_days is not null
                then current_date + v_plan.duration_days
                else null end;
@@ -756,31 +885,42 @@ begin
   values (v_user_id, 'investment', v_plan.entry_amount, 'debit',
           v_wallet.available_balance - v_plan.entry_amount, 'Investimento — ' || v_plan.name, v_id);
 
+  -- Actualiza estado de desbloqueio de curto prazo (nível VIP só sobe ao concluir)
+  perform public.refresh_user_vip_status(v_user_id);
+
   select full_name into v_name from public.profiles where id = v_user_id;
   insert into public.activity_logs (actor_id, actor_name, action, entity_type, entity_id, details)
   values (v_user_id, coalesce(v_name, 'Utilizador'), 'INVESTMENT_CREATED', 'investment', v_id::text,
-          jsonb_build_object('plan', v_plan.name, 'amount', v_plan.entry_amount));
+          jsonb_build_object('plan', v_plan.name, 'category', v_plan.category, 'amount', v_plan.entry_amount));
 
   return v_id;
 end;
 $$;
 
+-- Remover versão antiga com p_earnings manual
+drop function if exists public.admin_complete_investment(uuid, bigint);
+
 create or replace function public.admin_complete_investment(
-  p_investment_id uuid,
-  p_earnings bigint default 0
+  p_investment_id uuid
 )
 returns void language plpgsql security definer set search_path = public as $$
 declare
   v_inv public.investments;
+  v_plan public.investment_plans;
   v_wallet public.wallets;
+  v_earnings bigint := 0;
   v_admin_name text;
 begin
   if not public.is_admin() then raise exception 'Sem permissão administrativa.'; end if;
-  if p_earnings is null or p_earnings < 0 then raise exception 'Rendimento inválido.'; end if;
 
   select * into v_inv from public.investments where id = p_investment_id for update;
   if not found then raise exception 'Investimento não encontrado.'; end if;
   if v_inv.status <> 'active' then raise exception 'Investimento já concluído.'; end if;
+
+  select * into v_plan from public.investment_plans where id = v_inv.plan_id;
+  if found and v_plan.total_payout_amount is not null then
+    v_earnings := greatest(0, v_plan.total_payout_amount - v_inv.amount);
+  end if;
 
   perform pg_advisory_xact_lock(hashtext('wallet:' || v_inv.user_id::text));
   select * into v_wallet from public.wallets where user_id = v_inv.user_id for update;
@@ -788,24 +928,27 @@ begin
 
   update public.wallets
   set invested_balance = invested_balance - v_inv.amount,
-      available_balance = available_balance + v_inv.amount + p_earnings,
-      total_earned = total_earned + p_earnings
+      available_balance = available_balance + v_inv.amount + v_earnings,
+      total_earned = total_earned + v_earnings
   where user_id = v_inv.user_id;
 
   update public.investments
-  set status = 'completed', earnings = p_earnings, completed_at = now()
+  set status = 'completed', earnings = v_earnings, completed_at = now()
   where id = p_investment_id;
 
   insert into public.transactions (user_id, type, amount, direction, balance_after, description, reference_id)
-  values (v_inv.user_id, 'investment_return', v_inv.amount + p_earnings, 'credit',
-          v_wallet.available_balance + v_inv.amount + p_earnings,
-          case when p_earnings > 0 then 'Investimento concluído — capital e rendimento'
+  values (v_inv.user_id, 'investment_return', v_inv.amount + v_earnings, 'credit',
+          v_wallet.available_balance + v_inv.amount + v_earnings,
+          case when v_earnings > 0 then 'Investimento concluído — capital e rendimento'
                else 'Investimento concluído — capital devolvido' end, v_inv.id);
+
+  -- Actualiza nível VIP após conclusão de investimento longo
+  perform public.refresh_user_vip_status(v_inv.user_id);
 
   select full_name into v_admin_name from public.profiles where id = auth.uid();
   insert into public.activity_logs (actor_id, actor_name, action, entity_type, entity_id, details)
   values (auth.uid(), coalesce(v_admin_name, 'Administrador'), 'INVESTMENT_COMPLETED', 'investment', v_inv.id::text,
-          jsonb_build_object('capital', v_inv.amount, 'earnings', p_earnings));
+          jsonb_build_object('capital', v_inv.amount, 'earnings', v_earnings));
 end;
 $$;
 
@@ -1016,8 +1159,29 @@ insert into public.platform_settings (key, value) values
     'supportPhone', '',
     'maintenance', false,
     'maintenanceMessage', ''
+  )),
+  ('referral_bonus', jsonb_build_object(
+    'amount', 1000,
+    'trigger', 'registration'
   ))
 on conflict (key) do nothing;
+
+-- ------------------------------------------------------------
+-- View de planos disponíveis (VIP v2)
+-- ------------------------------------------------------------
+create or replace view public.v_available_plans as
+select
+  p.*,
+  case
+    when p.total_payout_amount is not null then greatest(0, p.total_payout_amount - p.entry_amount)
+    else null
+  end as profit_amount,
+  case
+    when coalesce(p.category, 'long_term') = 'short_term' then public.can_access_short_term(auth.uid())
+    else true
+  end as is_unlocked
+from public.investment_plans p
+where p.status = 'active';
 
 -- ============================================================
 -- IMPORTANTE — CRIAR O ADMINISTRADOR

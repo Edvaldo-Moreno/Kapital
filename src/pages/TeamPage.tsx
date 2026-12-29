@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Check,
   Copy,
+  Gift,
   Share2,
   TrendingUp,
   UserPlus,
@@ -16,12 +17,15 @@ import { PageLoader } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import { getApi } from '../services/api';
 import type { TeamData } from '../lib/types';
+import { copyText } from '../lib/clipboard';
 import { formatDate, formatKz, initials } from '../lib/format';
 
 function maskPhone(phone: string): string {
   if (phone.length !== 9) return phone;
   return `${phone.slice(0, 3)} *** ${phone.slice(6)}`;
 }
+
+const REFERRAL_BONUS_KZ = 1000;
 
 export default function TeamPage() {
   const toast = useToast();
@@ -48,13 +52,13 @@ export default function TeamPage() {
   }, [toast]);
 
   const copy = async (value: string, kind: 'code' | 'link') => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyText(value);
+    if (ok) {
       setCopied(kind);
       window.setTimeout(() => setCopied(null), 1800);
       toast.success(kind === 'code' ? 'Código copiado.' : 'Link de convite copiado.');
-    } catch {
-      toast.error('Não foi possível copiar.');
+    } else {
+      toast.error('Não foi possível copiar automaticamente. Seleccione e copie manualmente.');
     }
   };
 
@@ -63,8 +67,8 @@ export default function TeamPage() {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'KAPITAL',
-          text: 'Junte-se à KAPITAL com o meu código de referência.',
+          title: 'KAPITAL — Indique e Ganhe',
+          text: `Registe-se na KAPITAL com o meu código ${team.code} e faça parte da minha equipa!`,
           url: team.link,
         });
       } catch {
@@ -77,26 +81,49 @@ export default function TeamPage() {
 
   if (loading) return <PageLoader label="A carregar a equipa…" />;
 
+  const estimatedBonus = (team?.stats.totalMembers ?? 0) * REFERRAL_BONUS_KZ;
+
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Rede"
+        eyebrow="Rede · Indique e Ganhe"
         title="Equipa e referências"
-        description="Convide novas pessoas e acompanhe a actividade da sua rede."
+        description={`Convide novas pessoas e ganhe ${formatKz(REFERRAL_BONUS_KZ)} por cada novo registo com o seu código.`}
       />
 
       <div className="relative overflow-hidden rounded-3xl border border-violet-500/25 bg-gradient-to-br from-violet-700/40 via-void-700 to-void-800 p-6 sm:p-8">
         <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-fuchsia-500/20 blur-3xl" />
         <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/60">
+          <div className="min-w-0 flex-1">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+              <Gift className="h-3.5 w-3.5" />
+              Indique e Ganhe · +{formatKz(REFERRAL_BONUS_KZ)} por convite
+            </div>
+            <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-white/60">
               O seu código de referência
             </p>
-            <p className="mt-2 font-mono text-3xl font-bold tracking-[0.2em] text-white">{team?.code}</p>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-white/60">
-              Partilhe o seu link de convite. Cada pessoa que se registar com o seu código ficará
-              associada à sua equipa, sem comissões automáticas.
+            <p className="mt-1.5 select-all font-mono text-3xl font-bold tracking-[0.2em] text-white">
+              {team?.code}
             </p>
+            <p className="mt-3 max-w-lg text-sm leading-relaxed text-white/70">
+              Partilhe o seu código ou link de convite. Por cada pessoa que criar conta com o seu
+              código, recebe automaticamente <strong>{formatKz(REFERRAL_BONUS_KZ)}</strong> no seu
+              saldo disponível.
+            </p>
+
+            {team?.link && (
+              <div className="mt-4 flex max-w-lg items-center gap-2 rounded-xl border border-white/10 bg-void-900/60 px-3 py-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={team.link}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full min-w-0 bg-transparent font-mono text-xs text-slate-300 outline-none"
+                  aria-label="Link de convite"
+                />
+              </div>
+            )}
+
             <div className="mt-5 flex flex-wrap gap-2.5">
               <Button
                 variant="secondary"
@@ -104,25 +131,35 @@ export default function TeamPage() {
                 onClick={() => void copy(team?.code ?? '', 'code')}
                 icon={copied === 'code' ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
               >
-                Copiar código
+                {copied === 'code' ? 'Código copiado' : 'Copiar código'}
               </Button>
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 onClick={() => void copy(team?.link ?? '', 'link')}
                 icon={copied === 'link' ? <Check className="h-4 w-4 text-emerald-300" /> : <Copy className="h-4 w-4" />}
               >
-                Copiar link
+                {copied === 'link' ? 'Link copiado' : 'Copiar link'}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => void share()} icon={<Share2 className="h-4 w-4" />}>
                 Partilhar
               </Button>
             </div>
           </div>
-          <div className="rounded-2xl border border-white/10 bg-void-900/60 p-5 lg:min-w-[230px]">
-            <Users className="h-6 w-6 text-violet-300" />
-            <p className="mt-3 text-3xl font-semibold text-white">{team?.stats.totalMembers ?? 0}</p>
-            <p className="text-xs text-white/55">pessoas convidadas</p>
+
+          <div className="flex flex-col gap-3 lg:min-w-[230px]">
+            <div className="rounded-2xl border border-white/10 bg-void-900/60 p-5">
+              <Users className="h-6 w-6 text-violet-300" />
+              <p className="mt-3 text-3xl font-semibold text-white">{team?.stats.totalMembers ?? 0}</p>
+              <p className="text-xs text-white/55">pessoas convidadas</p>
+            </div>
+            <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300/80">
+                Bónus por convites
+              </p>
+              <p className="mt-1 text-xl font-semibold text-emerald-300">{formatKz(estimatedBonus)}</p>
+              <p className="text-[11px] text-emerald-200/70">creditado no registo</p>
+            </div>
           </div>
         </div>
       </div>
@@ -207,9 +244,9 @@ export default function TeamPage() {
       )}
 
       <p className="mt-6 flex items-start gap-2 text-xs leading-relaxed text-slate-500">
-        <Users className="mt-0.5 h-4 w-4 shrink-0" />
-        A KAPITAL não cria comissões ou rendimentos automáticos por referências. Qualquer programa de
-        recompensas será comunicado com regras previamente definidas.
+        <Gift className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+        O bónus de convite ({formatKz(REFERRAL_BONUS_KZ)} por novo registo válido) é creditado
+        automaticamente no saldo disponível e registado no histórico como ajuste.
       </p>
     </div>
   );

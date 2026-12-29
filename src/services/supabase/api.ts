@@ -24,6 +24,7 @@ import type {
   SignUpInput,
   TeamData,
   Transaction,
+  UserVipStatus,
   Withdrawal,
 } from '../../lib/types';
 import type { AdminApi, ApiService } from '../api';
@@ -260,6 +261,11 @@ class SupabaseApi implements ApiService {
       status: row.status,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      category: row.category ?? 'long_term',
+      totalPayoutAmount:
+        row.total_payout_amount === null || row.total_payout_amount === undefined
+          ? null
+          : Number(row.total_payout_amount),
     };
   }
 
@@ -429,6 +435,32 @@ class SupabaseApi implements ApiService {
       if (error) throw mapError(error);
       return (data ?? []).map((r) => this.mapInvestment(r));
     },
+  };
+
+  vipStatus = async (): Promise<UserVipStatus | null> => {
+    const userId = await this.userId();
+    const { data, error } = await supabase
+      .from('user_vip_status')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw mapError(error);
+    if (!data) return null;
+    return {
+      userId: data.user_id,
+      currentVipLevel: Number(data.current_vip_level ?? 0),
+      longTermInvestmentsCount: Number(data.long_term_investments_count ?? 0),
+      shortTermUnlocked: Boolean(data.short_term_unlocked ?? false),
+    };
+  };
+
+  availablePlans = async (): Promise<InvestmentPlan[]> => {
+    const { data, error } = await supabase
+      .from('v_available_plans')
+      .select('*')
+      .order('entry_amount', { ascending: true });
+    if (error) throw mapError(error);
+    return (data ?? []).map((r) => this.mapPlan(r));
   };
 
   transactions = async (
@@ -659,10 +691,10 @@ class SupabaseApi implements ApiService {
       return (data ?? []).map((r) => this.mapInvestment(r));
     },
 
-    completeInvestment: async (id: string, earnings: number): Promise<void> => {
+    completeInvestment: async (id: string, _earnings?: number): Promise<void> => {
+      void _earnings;
       const { error } = await supabase.rpc('admin_complete_investment', {
         p_investment_id: id,
-        p_earnings: earnings,
       });
       if (error) throw mapError(error);
     },
@@ -687,9 +719,11 @@ class SupabaseApi implements ApiService {
           expected_return_pct: plan.expectedReturnPct,
           start_date: plan.startDate,
           end_date: plan.endDate,
+          category: plan.category ?? 'long_term',
+          total_payout_amount: plan.totalPayoutAmount ?? null,
           status: plan.status ?? 'draft',
         })
-        .select()
+        .select('*')
         .single();
       if (error) throw mapError(error);
       return this.mapPlan(data);
@@ -708,11 +742,15 @@ class SupabaseApi implements ApiService {
           }),
           ...(patch.startDate !== undefined && { start_date: patch.startDate }),
           ...(patch.endDate !== undefined && { end_date: patch.endDate }),
+          ...(patch.category !== undefined && { category: patch.category }),
+          ...(patch.totalPayoutAmount !== undefined && {
+            total_payout_amount: patch.totalPayoutAmount,
+          }),
           ...(patch.status !== undefined && { status: patch.status }),
           updated_at: new Date().toISOString(),
         })
         .eq('id', id)
-        .select()
+        .select('*')
         .single();
       if (error) throw mapError(error);
       return this.mapPlan(data);
