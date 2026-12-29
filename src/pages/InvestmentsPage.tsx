@@ -147,7 +147,7 @@ export default function InvestmentsPage() {
               }`}
             >
               <CalendarDays className="h-3.5 w-3.5" />
-              Longo Prazo (31 dias)
+              Longo Prazo (31 ou 91 dias)
               <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]">
                 {longTermPlans.length}
               </span>
@@ -181,8 +181,8 @@ export default function InvestmentsPage() {
               <p className="font-semibold text-amber-200">Planos de curto prazo bloqueados</p>
               <p className="mt-0.5 text-amber-100/80">
                 Para desbloquear os planos de curto prazo (3 ou 7 dias), é necessário ter pelo menos
-                <strong> 1 investimento de longo prazo activo</strong>. Invista num plano de 31 dias
-                para liberar esta secção automaticamente.
+                <strong> 1 investimento de longo prazo activo</strong>. Invista num plano de longo prazo
+                (31 ou 91 dias) para liberar esta secção automaticamente.
               </p>
             </div>
           </div>

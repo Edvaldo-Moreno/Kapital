@@ -373,7 +373,9 @@ create or replace function public.validate_plan_activation()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if new.category = 'long_term' then
-    new.duration_days := 31;
+    if new.duration_days is not null and new.duration_days not in (31, 91) then
+      raise exception 'Planos de longo prazo devem ter duração de 31 ou 91 dias.';
+    end if;
   elsif new.category = 'short_term' then
     if new.duration_days is not null and new.duration_days not in (3, 7) then
       raise exception 'Planos de curto prazo devem ter duração de 3 ou 7 dias.';
@@ -387,6 +389,9 @@ begin
   if new.status = 'active' then
     if new.duration_days is null or new.duration_days <= 0 then
       raise exception 'Defina a duração do plano antes de o activar.';
+    end if;
+    if new.category = 'long_term' and new.duration_days not in (31, 91) then
+      raise exception 'Planos de longo prazo devem ter duração de 31 ou 91 dias.';
     end if;
     if new.category = 'short_term' and new.duration_days not in (3, 7) then
       raise exception 'Planos de curto prazo devem ter duração de 3 ou 7 dias.';
@@ -1018,6 +1023,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_query text := lower(coalesce(trim(p_query), ''));
   v_offset integer := (greatest(p_page, 1) - 1) * greatest(p_page_size, 1);
+  v_result jsonb;
 begin
   if not public.is_admin() then raise exception 'Sem permissão administrativa.'; end if;
 
@@ -1056,7 +1062,10 @@ begin
       from page f
     ), '[]'::jsonb),
     'total', (select count(*) from filtered)
-  );
+  )
+  into v_result;
+
+  return v_result;
 end;
 $$;
 

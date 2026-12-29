@@ -79,9 +79,11 @@ export default function AdminPlansPage() {
       entryAmount: String(plan.entryAmount),
       durationDays:
         category === 'long_term'
-          ? '31'
-          : plan.durationDays === 3 || plan.durationDays === 7
-            ? String(plan.durationDays)
+          ? plan.durationDays === 91
+            ? '91'
+            : '31'
+          : plan.durationDays === 7
+            ? '7'
             : '3',
       totalPayoutAmount:
         plan.totalPayoutAmount !== null && plan.totalPayoutAmount !== undefined
@@ -98,7 +100,14 @@ export default function AdminPlansPage() {
     setForm((f) => ({
       ...f,
       category,
-      durationDays: category === 'long_term' ? '31' : f.durationDays === '7' ? '7' : '3',
+      durationDays:
+        category === 'long_term'
+          ? f.durationDays === '91'
+            ? '91'
+            : '31'
+          : f.durationDays === '7'
+            ? '7'
+            : '3',
     }));
   };
 
@@ -113,7 +122,10 @@ export default function AdminPlansPage() {
     if (!Number.isInteger(entry) || entry <= 0) {
       nextErrors.entryAmount = 'Valor de entrada inválido.';
     }
-    const duration = form.category === 'long_term' ? 31 : Number(form.durationDays);
+    const duration = Number(form.durationDays);
+    if (form.category === 'long_term' && duration !== 31 && duration !== 91) {
+      nextErrors.durationDays = 'Planos de longo prazo devem ter 31 ou 91 dias.';
+    }
     if (form.category === 'short_term' && duration !== 3 && duration !== 7) {
       nextErrors.durationDays = 'Planos de curto prazo devem ter 3 ou 7 dias.';
     }
@@ -191,7 +203,7 @@ export default function AdminPlansPage() {
       <PageHeader
         eyebrow="Gestão"
         title="Planos de investimento"
-        description="Configure planos de longo prazo (31 dias) e curto prazo (3 ou 7 dias) com retorno total fixo. As datas são calculadas dinamicamente ao investir."
+        description="Configure planos de longo prazo (31 ou 91 dias) e curto prazo (3 ou 7 dias) com retorno total fixo. As datas são calculadas dinamicamente ao investir."
         action={
           <Button onClick={openNew} icon={<Plus className="h-4 w-4" />}>
             Novo plano
@@ -338,17 +350,20 @@ export default function AdminPlansPage() {
             value={form.category}
             onChange={(e) => handleCategoryChange(e.target.value as PlanCategory)}
           >
-            <option value="long_term">Longo Prazo (31 dias)</option>
+            <option value="long_term">Longo Prazo (31 ou 91 dias)</option>
             <option value="short_term">Curto Prazo (3 ou 7 dias)</option>
           </Select>
 
           {form.category === 'long_term' ? (
-            <Input
+            <Select
               label="Duração (dias)"
-              value="31"
-              disabled
-              hint="Fixa em 31 dias para planos de longo prazo."
-            />
+              value={form.durationDays}
+              onChange={(e) => setForm((f) => ({ ...f, durationDays: e.target.value }))}
+              error={errors.durationDays}
+            >
+              <option value="31">31 dias</option>
+              <option value="91">91 dias</option>
+            </Select>
           ) : (
             <Select
               label="Duração (dias)"
