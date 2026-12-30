@@ -4,6 +4,7 @@ import {
   Banknote,
   CheckCircle2,
   Clock,
+  LockKeyhole,
   Smartphone,
   Wallet,
 } from 'lucide-react';
@@ -12,15 +13,20 @@ import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
-import { StatusBadge } from '../components/ui/Badge';
+import { StatusBadge, VipBadge } from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import Pagination from '../components/ui/Pagination';
 import { PageLoader } from '../components/ui/Spinner';
 import { useToast } from '../context/ToastContext';
 import { getApi } from '../services/api';
-import type { Paginated, PaymentMethod, PlatformSettings, Withdrawal } from '../lib/types';
+import type { Paginated, PaymentMethod, PlatformSettings, UserVipStatus, Withdrawal } from '../lib/types';
 import { formatDateTime, formatKz, uid } from '../lib/format';
 import { validateAmount, validateDestination } from '../lib/validation';
+import {
+  WITHDRAWAL_MIN_VIP,
+  getLuandaTimeParts,
+  isWithinWithdrawalWindow,
+} from '../lib/vip';
 
 const METHOD_LABELS: Record<string, string> = {
   multicaixa: 'Multicaixa Express',
@@ -37,9 +43,11 @@ export default function WithdrawalsPage() {
   const [available, setAvailable] = useState(0);
   const [pending, setPending] = useState(0);
   const [totalWithdrawn, setTotalWithdrawn] = useState(0);
+  const [vip, setVip] = useState<UserVipStatus | null>(null);
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [now, setNow] = useState(() => new Date());
 
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('multicaixa');
@@ -54,11 +62,12 @@ export default function WithdrawalsPage() {
     setLoading(true);
     try {
       const api = await getApi();
-      const [list, profile, m, s] = await Promise.all([
+      const [list, profile, m, s, vipData] = await Promise.all([
         api.withdrawals.list(p),
         api.profile(),
         api.paymentMethods(),
         api.settings(),
+        api.vipStatus ? api.vipStatus().catch(() => null) : Promise.resolve(null),
       ]);
       setData(list);
       setAvailable(profile.wallet.available);
@@ -66,6 +75,7 @@ export default function WithdrawalsPage() {
       setTotalWithdrawn(profile.wallet.totalWithdrawn);
       setMethods(m);
       setSettings(s);
+      setVip(vipData);
       if (!m.some((x) => x.key === method && x.active)) {
         setMethod(m.find((x) => x.active)?.key ?? 'multicaixa');
       }
@@ -81,6 +91,18 @@ export default function WithdrawalsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
 
+  // Actualiza a verificação do horário de levantamentos (19:00–20:00) a cada 30 segundos
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const vipLevel = vip?.currentVipLevel ?? 0;
+  const hasRequiredVip = vipLevel >= WITHDRAWAL_MIN_VIP;
+  const windowOpen = isWithinWithdrawalWindow(now);
+  const luandaTime = getLuandaTimeParts(now);
+  const canRequestWithdrawal = hasRequiredVip && windowOpen;
+
   const resetForm = () => {
     setAmount('');
     setDestination('');
@@ -89,10 +111,38 @@ export default function WithdrawalsPage() {
     setError('');
   };
 
+  const openModal = () => {
+    if (!hasRequiredVip) {
+      toast.error(
+        `Nível VIP ${WITHDRAWAL_MIN_VIP} necessário.`,
+        `Faça investimentos de longo prazo para atingir o VIP ${WITHDRAWAL_MIN_VIP} (actual: VIP ${vipLevel}).`,
+      );
+      return;
+    }
+    if (!windowOpen) {
+      toast.error(
+        'Fora do horário de levantamentos.',
+        `Os levantamentos estão disponíveis apenas das 19:00 às 20:00 (hora de Angola · agora: ${luandaTime.formatted}).`,
+      );
+      return;
+    }
+    setModalOpen(true);
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setErrors({});
     setError('');
+    if (!hasRequiredVip) {
+      setError(
+        `Apenas utilizadores VIP ${WITHDRAWAL_MIN_VIP} ou superior podem solicitar levantamentos (nível actual: VIP ${vipLevel}).`,
+      );
+      return;
+    }
+    if (!isWithinWithdrawalWindow(new Date())) {
+      setError('Os levantamentos estão disponíveis apenas das 19:00 às 20:00 (hora de Angola).');
+      return;
+    }
     const numeric = Number(amount.replace(/\s/g, ''));
     const check = validateAmount(numeric, settings?.minWithdrawal ?? 1000);
     if (!check.valid) {
@@ -140,13 +190,70 @@ export default function WithdrawalsPage() {
       <PageHeader
         eyebrow="Movimentos"
         title="Levantamentos"
-        description="Solicite transferências para o seu método de recebimento e acompanhe o estado."
+        description="Solicite transferências para o seu método de recebimento. Disponível para VIP 2+, das 19:00 às 20:00."
         action={
-          <Button onClick={() => setModalOpen(true)} icon={<ArrowUpRight className="h-4 w-4" />}>
-            Solicitar levantamento
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <VipBadge level={vipLevel} />
+            <Button
+              onClick={openModal}
+              disabled={!canRequestWithdrawal}
+              icon={canRequestWithdrawal ? <ArrowUpRight className="h-4 w-4" /> : <LockKeyhole className="h-4 w-4" />}
+            >
+              Solicitar levantamento
+            </Button>
+          </div>
         }
       />
+
+      {/* Avisos de VIP 2 e janela horária 19:00–20:00 */}
+      <div className="mb-5 grid gap-3 sm:grid-cols-2">
+        <div
+          className={`flex items-start gap-3 rounded-xl border px-4 py-3.5 text-xs ${
+            hasRequiredVip
+              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-100'
+              : 'border-amber-500/25 bg-amber-500/10 text-amber-100'
+          }`}
+        >
+          {hasRequiredVip ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          )}
+          <div>
+            <p className="font-semibold">
+              {hasRequiredVip
+                ? `Requisito VIP cumprido (VIP ${vipLevel})`
+                : `Saques bloqueados — Requer VIP ${WITHDRAWAL_MIN_VIP}`}
+            </p>
+            <p className="mt-0.5 opacity-85">
+              {hasRequiredVip
+                ? 'A sua conta cumpre o nível mínimo exigido para levantamentos.'
+                : `Apenas utilizadores VIP ${WITHDRAWAL_MIN_VIP} ou superior podem sacar. Faça investimentos de longo prazo para subir do VIP ${vipLevel} até VIP ${WITHDRAWAL_MIN_VIP}.`}
+            </p>
+          </div>
+        </div>
+
+        <div
+          className={`flex items-start gap-3 rounded-xl border px-4 py-3.5 text-xs ${
+            windowOpen
+              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-100'
+              : 'border-violet-500/25 bg-violet-500/10 text-violet-100'
+          }`}
+        >
+          <Clock className={`mt-0.5 h-4 w-4 shrink-0 ${windowOpen ? 'text-emerald-400' : 'text-violet-300'}`} />
+          <div>
+            <p className="font-semibold">
+              {windowOpen
+                ? 'Janela de levantamentos ABERTA'
+                : 'Janela de levantamentos FECHADA'}
+            </p>
+            <p className="mt-0.5 opacity-85">
+              Saques disponíveis diariamente das <strong>19:00 às 20:00</strong> (hora de Angola · agora:{' '}
+              <strong>{luandaTime.formatted}</strong>).
+            </p>
+          </div>
+        </div>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
         {[
@@ -173,10 +280,14 @@ export default function WithdrawalsPage() {
           <EmptyState
             icon={Banknote}
             title="Nenhum levantamento solicitado"
-            description="Quando precisar de transferir o seu saldo, crie um pedido e acompanhe aqui."
+            description="Quando cumprir o VIP 2 e estiver no horário (19:00–20:00), crie um pedido e acompanhe aqui."
             action={
-              <Button onClick={() => setModalOpen(true)} icon={<ArrowUpRight className="h-4 w-4" />}>
-                Solicitar agora
+              <Button
+                onClick={openModal}
+                disabled={!canRequestWithdrawal}
+                icon={canRequestWithdrawal ? <ArrowUpRight className="h-4 w-4" /> : <LockKeyhole className="h-4 w-4" />}
+              >
+                {canRequestWithdrawal ? 'Solicitar agora' : !hasRequiredVip ? `Requer VIP ${WITHDRAWAL_MIN_VIP}` : 'Disponível das 19h às 20h'}
               </Button>
             }
           />
@@ -238,7 +349,7 @@ export default function WithdrawalsPage() {
           }
         }}
         title="Solicitar levantamento"
-        description={`Saldo disponível: ${formatKz(available)}`}
+        description={`Saldo disponível: ${formatKz(available)} · Horário permitido: 19:00–20:00`}
       >
         <form onSubmit={submit} className="space-y-4" noValidate>
           {error && (

@@ -120,6 +120,7 @@ create table if not exists public.investment_plans (
   expected_return_pct numeric(6,2) check (expected_return_pct is null or expected_return_pct between 0 and 1000),
   category text not null default 'long_term' check (category in ('short_term', 'long_term')),
   total_payout_amount bigint check (total_payout_amount is null or total_payout_amount >= entry_amount),
+  required_vip_level integer not null default 0 check (required_vip_level between 0 and 10),
   start_date date,
   end_date date,
   status public.plan_status not null default 'draft',
@@ -135,6 +136,10 @@ alter table public.investment_plans
 
 alter table public.investment_plans
   add column if not exists total_payout_amount bigint;
+
+alter table public.investment_plans
+  add column if not exists required_vip_level integer not null default 0
+    check (required_vip_level between 0 and 10);
 
 create table if not exists public.user_vip_status (
   user_id uuid primary key references public.profiles(id) on delete cascade,
@@ -321,43 +326,36 @@ returns integer language sql stable security definer set search_path = public as
   from public.investments i
   join public.investment_plans p on p.id = i.plan_id
   where i.user_id = p_user_id
-    and i.status = 'completed'
+    and i.status in ('active', 'completed')
     and coalesce(p.category, 'long_term') = 'long_term';
 $$;
 
 create or replace function public.can_access_short_term(p_user_id uuid)
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (
-    select 1
-    from public.investments i
-    join public.investment_plans p on p.id = i.plan_id
-    where i.user_id = p_user_id
-      and i.status = 'active'
-      and coalesce(p.category, 'long_term') = 'long_term'
-  );
+  select public.calculate_user_vip_level(p_user_id) >= 1;
 $$;
 
 create or replace function public.refresh_user_vip_status(p_user_id uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare
-  v_completed_count integer;
+  v_long_term_count integer;
   v_vip_level integer;
   v_short_term_unlocked boolean;
 begin
-  select count(*)::integer into v_completed_count
+  select count(*)::integer into v_long_term_count
   from public.investments i
   join public.investment_plans p on p.id = i.plan_id
   where i.user_id = p_user_id
-    and i.status = 'completed'
+    and i.status in ('active', 'completed')
     and coalesce(p.category, 'long_term') = 'long_term';
 
-  v_vip_level := least(10, coalesce(v_completed_count, 0));
-  v_short_term_unlocked := public.can_access_short_term(p_user_id);
+  v_vip_level := least(10, coalesce(v_long_term_count, 0));
+  v_short_term_unlocked := v_vip_level >= 1;
 
   insert into public.user_vip_status (
     user_id, current_vip_level, long_term_investments_count, short_term_unlocked, updated_at
   )
-  values (p_user_id, v_vip_level, coalesce(v_completed_count, 0), v_short_term_unlocked, now())
+  values (p_user_id, v_vip_level, coalesce(v_long_term_count, 0), v_short_term_unlocked, now())
   on conflict (user_id) do update set
     current_vip_level = excluded.current_vip_level,
     long_term_investments_count = excluded.long_term_investments_count,
@@ -377,8 +375,8 @@ begin
       raise exception 'Planos de longo prazo devem ter duração de 31 ou 91 dias.';
     end if;
   elsif new.category = 'short_term' then
-    if new.duration_days is not null and new.duration_days not in (3, 7) then
-      raise exception 'Planos de curto prazo devem ter duração de 3 ou 7 dias.';
+    if new.duration_days is not null and new.duration_days not in (1, 3, 7) then
+      raise exception 'Planos VIP devem ter duração de 24h (1 dia), 3 ou 7 dias.';
     end if;
   end if;
 
@@ -393,8 +391,8 @@ begin
     if new.category = 'long_term' and new.duration_days not in (31, 91) then
       raise exception 'Planos de longo prazo devem ter duração de 31 ou 91 dias.';
     end if;
-    if new.category = 'short_term' and new.duration_days not in (3, 7) then
-      raise exception 'Planos de curto prazo devem ter duração de 3 ou 7 dias.';
+    if new.category = 'short_term' and new.duration_days not in (1, 3, 7) then
+      raise exception 'Planos VIP devem ter duração de 24h (1 dia), 3 ou 7 dias.';
     end if;
     if new.total_payout_amount is null or new.total_payout_amount < new.entry_amount then
       raise exception 'Defina o valor total de retorno (total_payout_amount) antes de activar o plano.';
@@ -690,6 +688,12 @@ declare
 begin
   if v_user_id is null then raise exception 'Não autenticado.'; end if;
   if not public.is_account_active() then raise exception 'Conta bloqueada.'; end if;
+  if public.calculate_user_vip_level(v_user_id) < 2 then
+    raise exception 'Apenas utilizadores VIP 2 ou superior podem solicitar levantamentos.';
+  end if;
+  if extract(hour from (now() at time zone 'Africa/Luanda')) <> 19 then
+    raise exception 'Os levantamentos estão disponíveis apenas das 19:00 às 20:00 (hora de Angola).';
+  end if;
   if p_amount is null or p_amount < 1000 then raise exception 'Valor de levantamento inválido.'; end if;
   if p_destination is null or char_length(trim(p_destination)) < 5 then
     raise exception 'Dados de recebimento inválidos.';
@@ -849,10 +853,13 @@ begin
   if not found then raise exception 'Plano não encontrado.'; end if;
   if v_plan.status <> 'active' then raise exception 'Plano indisponível.'; end if;
 
-  -- Curto prazo exige pelo menos 1 investimento de longo prazo activo
-  if coalesce(v_plan.category, 'long_term') = 'short_term'
-     and not public.can_access_short_term(v_user_id) then
-    raise exception 'Planos de curto prazo requerem pelo menos 1 investimento de longo prazo activo.';
+  -- Verifica o nível VIP mínimo exigido pelo plano
+  if public.calculate_user_vip_level(v_user_id) < coalesce(
+    v_plan.required_vip_level,
+    case when coalesce(v_plan.category, 'long_term') = 'short_term' then 1 else 0 end
+  ) then
+    raise exception 'Este plano requer nível VIP %. Faça investimentos de longo prazo para desbloquear.',
+      coalesce(v_plan.required_vip_level, case when coalesce(v_plan.category, 'long_term') = 'short_term' then 1 else 0 end);
   end if;
 
   if exists (

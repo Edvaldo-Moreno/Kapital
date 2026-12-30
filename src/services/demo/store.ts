@@ -23,10 +23,17 @@ import type {
   TeamData,
   TeamMember,
   Transaction,
+  UserVipStatus,
   Wallet,
   Withdrawal,
 } from '../../lib/types';
 import { uid } from '../../lib/format';
+import {
+  WITHDRAWAL_MIN_VIP,
+  calculateVipLevelFromCount,
+  getPlanRequiredVip,
+  isWithinWithdrawalWindow,
+} from '../../lib/vip';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -728,6 +735,15 @@ export class DemoStore {
   ): Promise<Withdrawal> {
     await this.init();
     const user = this.activeUser(userId);
+    const vipStatus = await this.getVipStatus(userId);
+    if (vipStatus.currentVipLevel < WITHDRAWAL_MIN_VIP) {
+      throw new Error(
+        `Apenas utilizadores VIP ${WITHDRAWAL_MIN_VIP} ou superior podem solicitar levantamentos. Faça investimentos de longo prazo para subir o seu nível VIP (actual: VIP ${vipStatus.currentVipLevel}).`,
+      );
+    }
+    if (!isWithinWithdrawalWindow()) {
+      throw new Error('Os levantamentos estão disponíveis apenas das 19:00 às 20:00 (hora de Angola).');
+    }
     const idempotencyKey = input.idempotencyKey ?? uid('idem');
     if (this.db.withdrawals.some((w) => w.idempotencyKey === idempotencyKey)) {
       throw new Error('Este pedido de levantamento já foi registado.');
@@ -941,10 +957,13 @@ export class DemoStore {
     if (!plan.terms.trim()) {
       throw new Error('Defina as condições do plano antes de o activar.');
     }
-    if (!plan.startDate || !plan.endDate) {
-      throw new Error('Defina as datas de início e fim antes de activar o plano.');
+    if (
+      (plan.totalPayoutAmount === null || plan.totalPayoutAmount === undefined) &&
+      (!plan.startDate || !plan.endDate)
+    ) {
+      throw new Error('Defina o retorno total do plano antes de o activar.');
     }
-    if (new Date(plan.endDate) < new Date(plan.startDate)) {
+    if (plan.startDate && plan.endDate && new Date(plan.endDate) < new Date(plan.startDate)) {
       throw new Error('A data de término não pode ser anterior à data de início.');
     }
   }
@@ -970,6 +989,22 @@ export class DemoStore {
     }
   }
 
+  async getVipStatus(userId: string): Promise<UserVipStatus> {
+    await this.init();
+    const longTermInvestmentsCount = this.db.investments.filter((inv) => {
+      if (inv.userId !== userId || inv.status === 'cancelled') return false;
+      const plan = this.db.plans.find((p) => p.id === inv.planId);
+      return (plan?.category ?? 'long_term') === 'long_term';
+    }).length;
+    const currentVipLevel = calculateVipLevelFromCount(longTermInvestmentsCount);
+    return {
+      userId,
+      currentVipLevel,
+      longTermInvestmentsCount,
+      shortTermUnlocked: currentVipLevel >= 1,
+    };
+  }
+
   async invest(userId: string, planId: string): Promise<Investment> {
     await this.init();
     const user = this.activeUser(userId);
@@ -981,6 +1016,15 @@ export class DemoStore {
     const today = new Date().toISOString().slice(0, 10);
     if (plan.startDate && today < plan.startDate) throw new Error('Este plano ainda não iniciou.');
     if (plan.endDate && today > plan.endDate) throw new Error('Este plano já terminou.');
+
+    const requiredVip = getPlanRequiredVip(plan);
+    const vipStatus = await this.getVipStatus(userId);
+    if (vipStatus.currentVipLevel < requiredVip) {
+      throw new Error(
+        `Este plano requer VIP ${requiredVip}. Faça ${requiredVip} investimento${requiredVip === 1 ? '' : 's'} de longo prazo para desbloquear (nível actual: VIP ${vipStatus.currentVipLevel}).`,
+      );
+    }
+
     if (
       this.db.investments.some(
         (i) => i.userId === userId && i.planId === planId && i.status === 'active',
@@ -1012,6 +1056,8 @@ export class DemoStore {
       earnings: null,
       createdAt: isoNow(),
       completedAt: null,
+      durationDays: plan.durationDays,
+      totalPayoutAmount: plan.totalPayoutAmount ?? null,
     };
     this.db.investments.unshift(investment);
     this.db.transactions.unshift({

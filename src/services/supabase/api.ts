@@ -266,6 +266,12 @@ class SupabaseApi implements ApiService {
         row.total_payout_amount === null || row.total_payout_amount === undefined
           ? null
           : Number(row.total_payout_amount),
+      requiredVipLevel:
+        row.required_vip_level === null || row.required_vip_level === undefined
+          ? row.category === 'short_term'
+            ? 1
+            : 0
+          : Number(row.required_vip_level),
     };
   }
 
@@ -721,6 +727,7 @@ class SupabaseApi implements ApiService {
           end_date: plan.endDate,
           category: plan.category ?? 'long_term',
           total_payout_amount: plan.totalPayoutAmount ?? null,
+          required_vip_level: plan.requiredVipLevel ?? (plan.category === 'short_term' ? 1 : 0),
           status: plan.status ?? 'draft',
         })
         .select('*')
@@ -745,6 +752,9 @@ class SupabaseApi implements ApiService {
           ...(patch.category !== undefined && { category: patch.category }),
           ...(patch.totalPayoutAmount !== undefined && {
             total_payout_amount: patch.totalPayoutAmount,
+          }),
+          ...(patch.requiredVipLevel !== undefined && {
+            required_vip_level: patch.requiredVipLevel,
           }),
           ...(patch.status !== undefined && { status: patch.status }),
           updated_at: new Date().toISOString(),

@@ -101,6 +101,7 @@ export interface InvestmentPlan {
   updatedAt: string;
   category?: PlanCategory;
   totalPayoutAmount?: number | null;
+  requiredVipLevel?: number;
 }
 
 export interface UserVipStatus {
@@ -123,6 +124,8 @@ export interface Investment {
   earnings: number | null;
   createdAt: string;
   completedAt: string | null;
+  durationDays?: number | null;
+  totalPayoutAmount?: number | null;
   userName?: string | null;
   userPhone?: string | null;
 }

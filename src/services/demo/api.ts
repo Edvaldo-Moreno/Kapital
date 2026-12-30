@@ -157,6 +157,11 @@ class DemoApi implements ApiService {
     },
   };
 
+  vipStatus = async () => {
+    const user = await this.requireUser();
+    return demoStore.getVipStatus(user.id);
+  };
+
   transactions = async (
     p: number,
     filter?: { type?: string; direction?: string },

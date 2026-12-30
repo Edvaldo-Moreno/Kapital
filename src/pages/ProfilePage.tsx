@@ -16,21 +16,24 @@ import PageHeader from '../components/ui/PageHeader';
 import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import { Input } from '../components/ui/Input';
+import { VipBadge } from '../components/ui/Badge';
 import EmptyState from '../components/ui/EmptyState';
 import { PageLoader } from '../components/ui/Spinner';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { getApi } from '../services/api';
-import type { ProfileData } from '../lib/types';
+import type { ProfileData, UserVipStatus } from '../lib/types';
 import { copyText } from '../lib/clipboard';
 import { formatDate, formatDateTime, formatKz, formatPhone, initials } from '../lib/format';
 import { validateFullName, validatePassword, validatePasswordsMatch } from '../lib/validation';
+import { MAX_VIP_LEVEL } from '../lib/vip';
 
 export default function ProfilePage() {
   const { user: authUser, signOut, updatePassword, refresh } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [profile, setProfile] = useState<ProfileData | null>(null);
+  const [vip, setVip] = useState<UserVipStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
   const [name, setName] = useState('');
@@ -49,8 +52,12 @@ export default function ProfilePage() {
     setLoading(true);
     try {
       const api = await getApi();
-      const result = await api.profile();
+      const [result, vipData] = await Promise.all([
+        api.profile(),
+        api.vipStatus ? api.vipStatus().catch(() => null) : Promise.resolve(null),
+      ]);
       setProfile(result);
+      setVip(vipData);
       setName(result.user.fullName);
     } catch (err) {
       toast.error('Não foi possível carregar o perfil.', err instanceof Error ? err.message : undefined);
@@ -124,13 +131,15 @@ export default function ProfilePage() {
 
   if (loading && !profile) return <PageLoader label="A carregar o perfil…" />;
   const data = profile;
+  const vipLevel = vip?.currentVipLevel ?? 0;
+  const longTermCount = vip?.longTermInvestmentsCount ?? 0;
 
   return (
     <div className="animate-fade-up">
       <PageHeader
         eyebrow="Conta"
         title="Perfil"
-        description="Consulte os seus dados, segurança e actividade recente."
+        description="Consulte os seus dados, nível VIP, segurança e actividade recente."
       />
 
       <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-violet-700/35 via-void-700 to-void-800 p-6 sm:p-8">
@@ -142,6 +151,7 @@ export default function ProfilePage() {
           <div className="flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="font-display text-xl font-semibold text-white">{data?.user.fullName}</h2>
+              <VipBadge level={vipLevel} />
               <span className="badge border-emerald-500/25 bg-emerald-500/10 text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-current" />
                 Conta activa
@@ -150,6 +160,8 @@ export default function ProfilePage() {
             <p className="mt-1 text-sm text-slate-400">{formatPhone(data?.user.phone ?? '')}</p>
             <p className="mt-0.5 text-xs text-slate-500">
               Membro desde {formatDate(data?.user.createdAt)} · ID {data?.user.id.slice(0, 8).toUpperCase()}
+              {' · '}
+              {longTermCount}/{MAX_VIP_LEVEL} investimentos de longo prazo
             </p>
           </div>
           <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)} icon={<Edit3 className="h-4 w-4" />}>

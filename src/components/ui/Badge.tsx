@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { Crown } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 type Tone = 'violet' | 'emerald' | 'amber' | 'rose' | 'slate' | 'cyan';
@@ -14,6 +15,24 @@ const tones: Record<Tone, string> = {
 
 export function Badge({ tone = 'slate', children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
   return <span className={clsx('badge', tones[tone], className)}>{children}</span>;
+}
+
+export function VipBadge({ level, className }: { level: number; className?: string }) {
+  const style =
+    level >= 5
+      ? 'border-amber-400/40 bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-amber-500/20 text-amber-200 shadow-glow-sm'
+      : level >= 2
+        ? 'border-violet-400/40 bg-gradient-to-r from-violet-500/25 to-fuchsia-500/20 text-violet-100'
+        : level === 1
+          ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+          : 'border-white/15 bg-white/[0.06] text-slate-300';
+
+  return (
+    <span className={clsx('badge gap-1.5 font-semibold tracking-wide', style, className)}>
+      <Crown className="h-3.5 w-3.5" />
+      VIP {level}
+    </span>
+  );
 }
 
 export function StatusBadge({ status }: { status: string }) {
